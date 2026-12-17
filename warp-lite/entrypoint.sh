@@ -479,6 +479,24 @@ install_policy_routes() {
     log "route check: $(ip route get 1.1.1.1 2>/dev/null || echo 'ip route get failed')"
 }
 
+configure_tunnel_dns() {
+    # Docker's embedded DNS (127.0.0.11) on an IPv4-only bridge often omits or
+    # fails AAAA lookups, forcing microsocks onto shared IPv4 CGNAT even when
+    # wg0 has a working global IPv6 tunnel. Point /etc/resolv.conf directly at
+    # Cloudflare DNS over wg0 so dual-stack AAAA+A resolution works.
+    if [ -w /etc/resolv.conf ]; then
+        if is_truthy "$ENABLE_IPV6" && iface_has_global_ipv6 "$WG_IFACE"; then
+            printf 'nameserver 2606:4700:4700::1111\nnameserver 1.1.1.1\n' > /etc/resolv.conf
+            log "configured tunnel DNS (2606:4700:4700::1111, 1.1.1.1)"
+        else
+            printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > /etc/resolv.conf
+            log "configured tunnel DNS (1.1.1.1, 1.0.0.1)"
+        fi
+    else
+        warn "/etc/resolv.conf is not writable; keeping container DNS"
+    fi
+}
+
 # Best-effort egress IP print. Must never block SOCKS startup for long.
 # Prefer numeric Cloudflare endpoints to avoid DNS hangs on broken stacks.
 show_egress_ip() {
@@ -573,6 +591,7 @@ main() {
     capture_pre_warp_routes
     bring_up_wg
     install_policy_routes
+    configure_tunnel_dns
 
     # Never let the informational probe delay SOCKS listen.
     show_egress_ip &
